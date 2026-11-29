@@ -11,6 +11,8 @@ use Magento\Quote\Api\CartRepositoryInterface;
 use Magento\Quote\Model\Quote;
 use Magento\Quote\Test\Fixture\AddProductToCart as AddProductToCartFixture;
 use Magento\Quote\Test\Fixture\GuestCart as GuestCartFixture;
+use Magento\Quote\Test\Fixture\SetDeliveryMethod as SetDeliveryMethodFixture;
+use Magento\Quote\Test\Fixture\SetShippingAddress as SetShippingAddressFixture;
 use Magento\Store\Model\ScopeInterface;
 use Magento\TestFramework\Fixture\AppArea;
 use Magento\TestFramework\Fixture\AppIsolation;
@@ -19,10 +21,12 @@ use Magento\TestFramework\Fixture\DataFixture;
 use Magento\TestFramework\Fixture\DataFixtureStorageManager;
 use Magento\TestFramework\Fixture\DbIsolation;
 use Magento\TestFramework\Helper\Bootstrap;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use RuntimeException;
 use Yireo\GoogleTagManager2\Config\Config as GtmConfig;
+use Yireo\GoogleTagManager2\DataLayer\Event\AddPaymentInfo;
 use Yireo\GoogleTagManager2\DataLayer\Event\AddPaymentInfoFactory;
 use Yireo\GoogleTagManager2\DataLayer\Event\AddShippingInfo;
 use Yireo\GoogleTagManager2\DataLayer\Event\BeginCheckout;
@@ -207,6 +211,188 @@ final class AppendGtmEventsToLokiCheckoutSectionPluginTest extends TestCase
 
         $quote->getPayment()->setMethod('');
         self::assertNotContains('add_payment_info', $this->getEventNames($plugin->afterGetSectionData($checkout, [])));
+    }
+
+    #[Config('googletagmanager2/settings/enabled', '1', ScopeInterface::SCOPE_STORE)]
+    #[Config('googletagmanager2/settings/id', 'GTM-TEST', ScopeInterface::SCOPE_STORE)]
+    #[Config('carriers/flatrate/active', '1', ScopeInterface::SCOPE_STORE)]
+    #[DataFixture(ProductFixture::class, as: 'product')]
+    #[DataFixture(GuestCartFixture::class, as: 'cart')]
+    #[DataFixture(AddProductToCartFixture::class, ['cart_id' => '$cart.id$', 'product_id' => '$product.id$'])]
+    #[DataFixture(SetShippingAddressFixture::class, ['cart_id' => '$cart.id$'])]
+    #[DataFixture(
+        SetDeliveryMethodFixture::class,
+        ['cart_id' => '$cart.id$', 'carrier_code' => 'flatrate', 'method_code' => 'flatrate']
+    )]
+    public function testShippingEventIsAddedWhenAShippingMethodIsSelected(): void
+    {
+        $this->loadQuoteIntoSession();
+        $product = DataFixtureStorageManager::getStorage()->get('product');
+
+        $events = $this->getEvents($this->createPlugin([])->afterGetSectionData($this->getCheckoutSection(), []));
+
+        self::assertArrayHasKey('add_shipping_info', $events);
+        self::assertSame('flatrate_flatrate', $events['add_shipping_info']['ecommerce']['shipping_tier']);
+        $itemIds = array_column($events['add_shipping_info']['ecommerce']['items'], 'item_id');
+        self::assertContains($product->getSku(), $itemIds);
+    }
+
+    #[Config('googletagmanager2/settings/enabled', '1', ScopeInterface::SCOPE_STORE)]
+    #[Config('googletagmanager2/settings/id', 'GTM-TEST', ScopeInterface::SCOPE_STORE)]
+    #[DataFixture(ProductFixture::class, as: 'product')]
+    #[DataFixture(GuestCartFixture::class, as: 'cart')]
+    #[DataFixture(AddProductToCartFixture::class, ['cart_id' => '$cart.id$', 'product_id' => '$product.id$'])]
+    #[DataFixture(SetShippingAddressFixture::class, ['cart_id' => '$cart.id$'])]
+    public function testShippingEventIsMissingWithoutShippingMethod(): void
+    {
+        $this->loadQuoteIntoSession();
+
+        $result = $this->createPlugin([])->afterGetSectionData($this->getCheckoutSection(), []);
+
+        self::assertCount(3, $result['gtm_events']);
+        self::assertFalse($result['gtm_events'][1]);
+        self::assertNotContains('add_shipping_info', $this->getEventNames($result));
+    }
+
+    #[Config('googletagmanager2/settings/enabled', '1', ScopeInterface::SCOPE_STORE)]
+    #[Config('googletagmanager2/settings/id', 'GTM-TEST', ScopeInterface::SCOPE_STORE)]
+    #[DataFixture(ProductFixture::class, as: 'product')]
+    #[DataFixture(GuestCartFixture::class, as: 'cart')]
+    #[DataFixture(AddProductToCartFixture::class, ['cart_id' => '$cart.id$', 'product_id' => '$product.id$'])]
+    #[TestWith([[]])]
+    #[TestWith([['event' => 'add_shipping_info', 'ecommerce' => []]])]
+    #[TestWith([['event' => 'add_shipping_info', 'ecommerce' => ['shipping_tier' => '']]])]
+    #[TestWith([['event' => 'add_shipping_info', 'ecommerce' => ['shipping_tier' => null]]])]
+    public function testShippingEventWithoutShippingTierIsDropped(array $shippingInfo): void
+    {
+        $this->loadQuoteIntoSession();
+        $addShippingInfo = $this->createMock(AddShippingInfo::class);
+        $addShippingInfo->method('get')->willReturn($shippingInfo);
+
+        $result = $this->createPlugin(['addShippingInfo' => $addShippingInfo])
+            ->afterGetSectionData($this->getCheckoutSection(), []);
+
+        self::assertCount(3, $result['gtm_events']);
+        self::assertFalse($result['gtm_events'][1]);
+    }
+
+    #[Config('googletagmanager2/settings/enabled', '1', ScopeInterface::SCOPE_STORE)]
+    #[Config('googletagmanager2/settings/id', 'GTM-TEST', ScopeInterface::SCOPE_STORE)]
+    #[DataFixture(ProductFixture::class, as: 'product')]
+    #[DataFixture(GuestCartFixture::class, as: 'cart')]
+    #[DataFixture(AddProductToCartFixture::class, ['cart_id' => '$cart.id$', 'product_id' => '$product.id$'])]
+    #[TestWith([[]])]
+    #[TestWith([['event' => 'add_payment_info', 'ecommerce' => []]])]
+    #[TestWith([['event' => 'add_payment_info', 'ecommerce' => ['payment_type' => '']]])]
+    public function testPaymentEventWithoutPaymentTypeIsDropped(array $paymentInfo): void
+    {
+        $this->loadQuoteIntoSession()->getPayment()->setMethod('checkmo');
+        $addPaymentInfo = $this->createMock(AddPaymentInfo::class);
+        $addPaymentInfo->method('setCartId')->willReturnSelf();
+        $addPaymentInfo->method('setPaymentMethod')->willReturnSelf();
+        $addPaymentInfo->method('get')->willReturn($paymentInfo);
+        $addPaymentInfoFactory = $this->createMock(AddPaymentInfoFactory::class);
+        $addPaymentInfoFactory->method('create')->willReturn($addPaymentInfo);
+
+        $result = $this->createPlugin(['addPaymentInfoFactory' => $addPaymentInfoFactory])
+            ->afterGetSectionData($this->getCheckoutSection(), []);
+
+        self::assertCount(3, $result['gtm_events']);
+        self::assertFalse($result['gtm_events'][2]);
+    }
+
+    #[Config('googletagmanager2/settings/enabled', '1', ScopeInterface::SCOPE_STORE)]
+    #[Config('googletagmanager2/settings/id', 'GTM-TEST', ScopeInterface::SCOPE_STORE)]
+    #[DataFixture(ProductFixture::class, as: 'product')]
+    #[DataFixture(GuestCartFixture::class, as: 'cart')]
+    #[DataFixture(AddProductToCartFixture::class, ['cart_id' => '$cart.id$', 'product_id' => '$product.id$'])]
+    public function testPaymentEventIsCreatedFreshForEveryCallWithTheQuoteData(): void
+    {
+        $quote = $this->loadQuoteIntoSession();
+        $quote->getPayment()->setMethod('checkmo');
+        $addPaymentInfo = $this->createMock(AddPaymentInfo::class);
+        $addPaymentInfo->expects(self::exactly(2))->method('setCartId')
+            ->with((int)$quote->getId())
+            ->willReturnSelf();
+        $addPaymentInfo->expects(self::exactly(2))->method('setPaymentMethod')
+            ->with('checkmo')
+            ->willReturnSelf();
+        $addPaymentInfo->method('get')->willReturn(
+            ['event' => 'add_payment_info', 'ecommerce' => ['payment_type' => 'checkmo']]
+        );
+        $addPaymentInfoFactory = $this->createMock(AddPaymentInfoFactory::class);
+        $addPaymentInfoFactory->expects(self::exactly(2))->method('create')->willReturn($addPaymentInfo);
+
+        $plugin = $this->createPlugin(['addPaymentInfoFactory' => $addPaymentInfoFactory]);
+        $plugin->afterGetSectionData($this->getCheckoutSection(), []);
+        $events = $this->getEvents($plugin->afterGetSectionData($this->getCheckoutSection(), []));
+
+        self::assertSame('checkmo', $events['add_payment_info']['ecommerce']['payment_type']);
+    }
+
+    #[Config('googletagmanager2/settings/enabled', '1', ScopeInterface::SCOPE_STORE)]
+    #[Config('googletagmanager2/settings/id', 'GTM-TEST', ScopeInterface::SCOPE_STORE)]
+    #[DataFixture(ProductFixture::class, as: 'product')]
+    #[DataFixture(GuestCartFixture::class, as: 'cart')]
+    #[DataFixture(AddProductToCartFixture::class, ['cart_id' => '$cart.id$', 'product_id' => '$product.id$'])]
+    public function testEventThatCanNotBeEncodedAsJsonIsLogged(): void
+    {
+        $this->loadQuoteIntoSession();
+        $beginCheckout = $this->createMock(BeginCheckout::class);
+        $beginCheckout->method('get')->willReturn(['event' => 'begin_checkout', 'ecommerce' => ['coupon' => "\xB1\x31"]]);
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())
+            ->method('warning')
+            ->with(self::logicalAnd(
+                self::stringContains('begin_checkout'),
+                self::stringContains('data is not JSON serializable')
+            ));
+
+        $result = $this->createPlugin(['beginCheckout' => $beginCheckout, 'logger' => $logger])
+            ->afterGetSectionData($this->getCheckoutSection(), []);
+
+        self::assertFalse($result['gtm_events'][0]);
+    }
+
+    #[Config('googletagmanager2/settings/enabled', '1', ScopeInterface::SCOPE_STORE)]
+    #[Config('googletagmanager2/settings/id', 'GTM-TEST', ScopeInterface::SCOPE_STORE)]
+    public function testConfigFailureIsLogged(): void
+    {
+        $config = $this->createMock(GtmConfig::class);
+        $config->method('isEnabled')->willThrowException(new RuntimeException('Config failure'));
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())
+            ->method('warning')
+            ->with(self::logicalAnd(
+                self::stringContains('gtm_events'),
+                self::stringContains(RuntimeException::class),
+                self::logicalNot(self::stringContains('Config failure'))
+            ));
+
+        $this->createPlugin(['config' => $config, 'logger' => $logger])
+            ->afterGetSectionData($this->getCheckoutSection(), []);
+    }
+
+    #[Config('googletagmanager2/settings/enabled', '1', ScopeInterface::SCOPE_STORE)]
+    #[Config('googletagmanager2/settings/id', 'GTM-TEST', ScopeInterface::SCOPE_STORE)]
+    #[DataFixture(ProductFixture::class, as: 'product')]
+    #[DataFixture(GuestCartFixture::class, as: 'cart')]
+    #[DataFixture(AddProductToCartFixture::class, ['cart_id' => '$cart.id$', 'product_id' => '$product.id$'])]
+    public function testEventsAreAddedInAFixedOrderNextToTheLokiCheckoutSectionData(): void
+    {
+        $this->loadQuoteIntoSession()->getPayment()->setMethod('checkmo');
+
+        $sectionData = $this->getCheckoutSection()->getSectionData();
+
+        foreach (['customer', 'cart_items', 'shipping_address', 'billing_address'] as $key) {
+            self::assertArrayHasKey($key, $sectionData);
+        }
+
+        self::assertCount(3, $sectionData['gtm_events']);
+        self::assertSame('begin_checkout', $sectionData['gtm_events'][0]['event']);
+        self::assertFalse($sectionData['gtm_events'][1]);
+        self::assertSame('add_payment_info', $sectionData['gtm_events'][2]['event']);
+        self::assertNotFalse(json_encode($sectionData));
     }
 
     private function createPlugin(array $arguments): AppendGtmEventsToLokiCheckoutSectionPlugin
