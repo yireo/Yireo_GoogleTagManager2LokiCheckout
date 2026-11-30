@@ -14,11 +14,12 @@ test.describe('GTM in the Loki Checkout CSP (Hyvä)', function () {
         await setupGtmCheckout(page, context, HYVA);
         await dataLayer.event('begin_checkout').toBePushed();
 
-        const listenerScript = page.locator('script', {hasText: 'loki:init:localstorage-store'})
-            .filter({hasText: 'yireoGoogleTagManager2Pusher'});
-        await expect(listenerScript).toHaveCount(1);
-        expect(await listenerScript.evaluate(script => (script as HTMLScriptElement).nonce), 'Nonce of the listener script')
-            .toBeTruthy();
+        const nonces = await page.evaluate(() => Array.from(document.querySelectorAll('script'))
+            .filter(script => (script.textContent ?? '').includes('loki:init:localstorage-store')
+                && (script.textContent ?? '').includes('yireoGoogleTagManager2Pusher'))
+            .map(script => script.nonce));
+        expect(nonces, 'Listener scripts').toHaveLength(1);
+        expect(nonces[0], 'Nonce of the listener script').toBeTruthy();
         expect(cspViolations, 'No CSP violations').toEqual([]);
     });
 });

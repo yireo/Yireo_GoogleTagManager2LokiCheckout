@@ -93,6 +93,10 @@ async function waitForLokiAjax(page: Page, action: () => Promise<void>) {
 async function selectMethod(page: Page, type: 'shipping' | 'payment', methodCode: string) {
     const locator = page.locator(`#loki-checkout-${type}-methods-field-${methodCode.replaceAll('_', '-')}`);
     await expect(locator, `${type} method "${methodCode}"`).toBeVisible();
+    if (await locator.isChecked()) {
+        return;
+    }
+
     await waitForLokiAjax(page, async () => {
         await locator.check();
         await locator.blur();
