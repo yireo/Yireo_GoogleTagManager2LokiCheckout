@@ -6,6 +6,8 @@ namespace Yireo\GoogleTagManager2LokiCheckout\Test\Integration\Controller;
 
 use Magento\Catalog\Test\Fixture\Product as ProductFixture;
 use Magento\Checkout\Model\Session as CheckoutSession;
+use Magento\Framework\App\Request\Http as HttpRequest;
+use Magento\Framework\App\Response\Http as HttpResponse;
 use Magento\Framework\Serialize\Serializer\Json;
 use Magento\Quote\Api\CartRepositoryInterface;
 use Magento\Quote\Test\Fixture\AddProductToCart as AddProductToCartFixture;
@@ -55,11 +57,15 @@ final class SectionLoadTest extends AbstractController
         $quote = $this->_objectManager->get(CartRepositoryInterface::class)->get((int)$cart->getId());
         $this->_objectManager->get(CheckoutSession::class)->replaceQuote($quote);
 
-        $this->getRequest()->setParam('sections', 'loki-checkout');
+        $request = $this->getRequest();
+        self::assertInstanceOf(HttpRequest::class, $request);
+        $request->setParam('sections', 'loki-checkout');
         $this->dispatch('customer/section/load');
 
-        self::assertSame(200, $this->getResponse()->getHttpResponseCode());
-        $data = $this->_objectManager->get(Json::class)->unserialize((string)$this->getResponse()->getBody());
+        $response = $this->getResponse();
+        self::assertInstanceOf(HttpResponse::class, $response);
+        self::assertSame(200, $response->getHttpResponseCode());
+        $data = $this->_objectManager->get(Json::class)->unserialize((string)$response->getBody());
         self::assertIsArray($data);
         self::assertArrayHasKey('loki-checkout', $data);
 
