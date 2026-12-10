@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.9] - 10 December 2026
+### Fixed
+- `begin_checkout` was pushed to the data layer multiple times because each Loki Checkout section reload produced a different event hash. This version now requires `yireo/magento2-googletagmanager2` 3.10.10 or newer.
+
 ## [2.0.8] - 25 November 2026
 ### Changed
 - Drop PHP 8.1 support and add PHP 8.5 support
