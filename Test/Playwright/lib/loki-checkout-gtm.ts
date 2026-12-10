@@ -203,8 +203,8 @@ export function defineLokiCheckoutGtmTests(theme: Theme) {
             await dataLayer.event('add_shipping_info').notToBePushed({wait: 0});
             expect(await page.evaluate(() => typeof (window as any).yireoGoogleTagManager2Pusher)).toBe('undefined');
 
-            const section = await getCheckoutSectionFromLocalStorage(page);
-            expect(section, 'loki-checkout section in localStorage').toBeTruthy();
+            const section = await page.evaluate(() => (window as any).Alpine.store('LocalStorage').get('loki-checkout'));
+            expect(section, 'loki-checkout section loaded via the LocalStorage store').toBeTruthy();
             expect(section.gtm_events, 'No GTM events in the loki-checkout section').toBeUndefined();
         });
     });
