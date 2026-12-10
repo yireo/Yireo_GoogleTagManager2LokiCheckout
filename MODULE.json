@@ -56,8 +56,8 @@
     "config": [],
     "tests": {
         "unit": 0,
-        "integration": 10,
-        "functional": 3
+        "integration": 24,
+        "functional": 4
     },
     "module_name": "Yireo_GoogleTagManager2LokiCheckout",
     "composer_name": "yireo/magento2-googletagmanager2-loki-checkout",
